@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CFG Engine · in-browser grammar parser</title>
+<meta name="description" content="A tiny context-free grammar engine that parses sentences into syntax trees — entirely in your browser.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌲</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&family=Caveat:wght@600;700&family=IBM+Plex+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --board: #123527;      --board-deep: #0b241a;
+    --panel: #16402f;      --panel-edge: rgba(238,243,230,.16);
+    --chalk: #eef3e6;      --dim: rgba(238,243,230,.62);
+    --line: rgba(238,243,230,.35);
+    --yellow: #ffd45e;     --mint: #7de3a8;   --coral: #ff7a6b;
+    --sky: #8ecae6;        --orange: #ffa94d;
+    --disp: 'Bricolage Grotesque', system-ui, sans-serif;
+    --hand: 'Caveat', cursive;
+    --mono: 'IBM Plex Mono', ui-monospace, 'Courier New', monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; min-height: 100vh; color: var(--chalk); font-family: var(--disp);
+    background:
+      radial-gradient(1100px 520px at 78% -10%, rgba(142,202,230,.10), transparent 60%),
+      radial-gradient(900px 620px at -10% 110%, rgba(255,212,94,.07), transparent 55%),
+      radial-gradient(closest-side at 50% 42%, var(--board), var(--board-deep));
+    background-attachment: fixed;
+  }
+  /* chalk smudges */
+  body::before {
+    content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+    background:
+      radial-gradient(420px 130px at 18% 28%, rgba(238,243,230,.05), transparent 70%),
+      radial-gradient(520px 170px at 82% 66%, rgba(238,243,230,.04), transparent 70%),
+      radial-gradient(320px 110px at 55% 12%, rgba(238,243,230,.035), transparent 70%);
+  }
+  ::selection { background: var(--yellow); color: #132b20; }
+
+  .wm {
+    position: fixed; top: 6px; right: -14px; z-index: 0; pointer-events: none; user-select: none;
+    font-family: var(--hand); font-weight: 700; white-space: nowrap;
+    font-size: clamp(90px, 16vw, 190px); color: rgba(238,243,230,.05); transform: rotate(-5deg);
+  }
+  .dust i {
+    position: fixed; z-index: 0; width: 4px; height: 4px; border-radius: 50%;
+    background: rgba(238,243,230,.4); animation: drift 10s ease-in-out infinite;
+  }
+  .dust i:nth-child(1) { left: 10%; top: 72%; animation-duration: 12s; }
+  .dust i:nth-child(2) { left: 26%; top: 38%; animation-delay: -3s; }
+  .dust i:nth-child(3) { left: 58%; top: 84%; animation-duration: 14s; animation-delay: -6s; }
+  .dust i:nth-child(4) { left: 74%; top: 30%; animation-delay: -2s; }
+  .dust i:nth-child(5) { left: 88%; top: 62%; animation-duration: 13s; animation-delay: -8s; }
+  .dust i:nth-child(6) { left: 42%; top: 18%; animation-delay: -5s; }
+  @keyframes drift { 0%, 100% { transform: translateY(0); opacity: .12; } 50% { transform: translateY(-42px); opacity: .5; } }
+
+  .wrap { position: relative; z-index: 1; max-width: 1080px; margin: 0 auto; padding: 42px 24px 56px; }
+
+  /* ---------- masthead ---------- */
+  header { display: flex; justify-content: space-between; align-items: flex-end; gap: 28px; flex-wrap: wrap; margin-bottom: 34px; }
+  .eyebrow { margin: 0; font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: .24em; text-transform: uppercase; color: var(--yellow); }
+  h1 { margin: 8px 0 12px; font-size: clamp(44px, 7vw, 72px); font-weight: 800; line-height: .95; letter-spacing: -.02em; }
+  h1 em { font-family: var(--hand); font-style: normal; font-size: 1.04em; color: var(--yellow); display: inline-block; transform: rotate(-2deg) translateY(2px); }
+  .lede { margin: 0; max-width: 52ch; font-size: 15px; line-height: 1.6; color: var(--dim); }
+
+  .rules {
+    padding: 14px 20px 16px; border: 2px dashed rgba(125,227,168,.35); border-radius: 10px;
+    background: rgba(125,227,168,.05); transform: rotate(1.4deg);
+  }
+  .rules h2 { margin: 0 0 7px; font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: .24em; text-transform: uppercase; color: var(--dim); }
+  .rules span { display: block; font-family: var(--hand); font-size: 23px; line-height: 1.35; color: var(--mint); }
+  .rules i { font-style: normal; color: var(--dim); }
+
+  /* ---------- layout ---------- */
+  main { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; gap: 22px; align-items: start; }
+  .col { display: grid; gap: 22px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } .rules { transform: none; } }
+
+  .panel {
+    position: relative; padding: 22px; border: 2px solid var(--panel-edge); border-radius: 12px;
+    background: linear-gradient(180deg, rgba(238,243,230,.045), rgba(238,243,230,.012)), var(--panel);
+    box-shadow: 0 14px 32px rgba(0,0,0,.28);
+  }
+  .panel::before { content: ''; position: absolute; top: -2px; left: 20px; right: 20px; height: 4px; border-radius: 0 0 4px 4px; background: var(--yellow); }
+  .panel-lex::before { background: var(--mint); }
+  .panel-tree::before { background: var(--sky); }
+  .panel-metrics::before { background: var(--coral); }
+
+  .panel > h2 { margin: 0 0 14px; font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: .24em; text-transform: uppercase; color: var(--dim); display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .hint { font-family: var(--hand); font-size: 17px; letter-spacing: 0; text-transform: none; color: var(--dim); }
+
+  /* ---------- input panel ---------- */
+  label { display: block; margin-bottom: 8px; font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: .22em; text-transform: uppercase; color: var(--dim); }
+  input[type="text"] {
+    width: 100%; padding: 13px 14px; border-radius: 8px; font-family: var(--mono); font-size: 19px; font-weight: 500;
+    color: var(--chalk); background: rgba(0,0,0,.28); border: 2px solid rgba(238,243,230,.22);
+    caret-color: var(--yellow); transition: border-color .2s, box-shadow .2s;
+  }
+  input[type="text"]::placeholder { color: rgba(238,243,230,.35); }
+  input[type="text"]:focus { outline: none; border-color: var(--yellow); box-shadow: 0 0 0 4px rgba(255,212,94,.14); }
+
+  #go {
+    width: 100%; margin-top: 12px; padding: 12px; border: none; border-radius: 8px; cursor: pointer;
+    font-family: var(--mono); font-size: 15px; font-weight: 700; letter-spacing: .05em;
+    color: #132b20; background: var(--yellow); box-shadow: 0 4px 0 #c79b2c;
+    transition: transform .12s, box-shadow .12s, background .2s;
+  }
+  #go:hover { transform: translateY(-2px); box-shadow: 0 6px 0 #c79b2c; background: #ffdd85; }
+  #go:active { transform: translateY(2px); box-shadow: 0 1px 0 #c79b2c; }
+  button:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+
+  .note { min-height: 28px; margin: 10px 2px 0; font-family: var(--hand); font-size: 21px; color: var(--coral); }
+  .note.ok { color: var(--mint); }
+  .note.hint-state { color: var(--dim); }
+  .note u { text-decoration: underline wavy rgba(255,122,107,.55); text-underline-offset: 4px; }
+
+  .samples { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+  .samples .hand { font-family: var(--hand); font-size: 20px; color: var(--dim); }
+  .sample {
+    padding: 5px 13px; border-radius: 999px; cursor: pointer; font-family: var(--mono); font-size: 12.5px;
+    color: var(--dim); background: transparent; border: 1.5px solid rgba(238,243,230,.25);
+    transition: color .18s, background .18s, border-color .18s, transform .18s;
+  }
+  .sample:hover { color: #132b20; background: var(--mint); border-color: var(--mint); transform: translateY(-1px); }
+
+  /* ---------- lexicon ---------- */
+  .lex-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; padding: 9px 0; border-bottom: 1px dashed rgba(238,243,230,.12); }
+  .lex-row:last-child { border-bottom: none; padding-bottom: 2px; }
+  .lex-row.Det { color: var(--yellow); } .lex-row.N { color: var(--mint); } .lex-row.V { color: var(--coral); }
+  .tag { font-family: var(--mono); font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 5px; border: 1.5px solid currentColor; }
+  .lex {
+    padding: 0 2px; border: none; background: none; cursor: pointer;
+    font-family: var(--hand); font-size: 20px; font-weight: 600; color: inherit;
+    border-bottom: 2px dotted transparent; transition: transform .15s, border-color .15s;
+  }
+  .lex:hover { transform: translateY(-2px); border-bottom-color: currentColor; }
+
+  /* ---------- stats ---------- */
+  .stats { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 28px; margin-bottom: 16px; }
+  .stat span { display: inline-block; font-weight: 800; font-size: 30px; line-height: 1; }
+  .stat small { display: block; margin-top: 6px; font-family: var(--mono); font-size: 10px; font-weight: 500; letter-spacing: .2em; text-transform: uppercase; color: var(--dim); }
+  .stat-big span { font-size: 58px; color: var(--yellow); }
+  .stat:nth-child(2) span { color: var(--sky); }
+  .stat:nth-child(3) span { color: var(--mint); }
+  .pop { animation: pop .45s ease; }
+  @keyframes pop { 40% { transform: scale(1.28); } }
+
+  /* ---------- syntax tree ---------- */
+  .treewrap { display: flex; justify-content: center; overflow-x: auto; padding: 12px 4px 18px; transition: opacity .3s, filter .3s; }
+  .treewrap.stale { opacity: .28; filter: grayscale(.5); }
+  .treewrap::-webkit-scrollbar, .bracket::-webkit-scrollbar { height: 8px; }
+  .treewrap::-webkit-scrollbar-thumb, .bracket::-webkit-scrollbar-thumb { background: rgba(238,243,230,.2); border-radius: 4px; }
+
+  .node { display: flex; flex-direction: column; align-items: center; min-width: 64px; animation: sprout .45s both; animation-delay: calc(var(--i) * 80ms); }
+  @keyframes sprout { from { opacity: 0; transform: translateY(-8px); } }
+
+  .cat-S { color: var(--chalk); } .cat-NP { color: var(--sky); } .cat-VP { color: var(--orange); }
+  .cat-Det { color: var(--yellow); } .cat-N { color: var(--mint); } .cat-V { color: var(--coral); }
+
+  .chip {
+    padding: 4px 11px; border-radius: 6px; cursor: default; font-family: var(--mono); font-size: 12.5px; font-weight: 700; letter-spacing: .05em;
+    border: 2px solid currentColor; background: rgba(0,0,0,.25); transition: transform .15s, box-shadow .15s;
+  }
+  .chip:hover { transform: translateY(-2px); box-shadow: 0 5px 14px rgba(0,0,0,.4); }
+  .chip.cat-S { background: var(--chalk); border-color: var(--chalk); color: #132b20; }
+  .word { margin-top: 7px; font-family: var(--hand); font-size: 21px; font-weight: 600; color: var(--chalk); }
+  .word::before { content: '“'; color: var(--dim); } .word::after { content: '”'; color: var(--dim); }
+
+  /* connectors */
+  .kids { display: flex; padding-top: 20px; position: relative; }
+  .kids::before { content: ''; position: absolute; top: 0; left: 50%; height: 20px; border-left: 2px solid var(--line); }
+  .kids > .node { flex: 1 1 0; position: relative; padding: 20px 6px 0; }
+  .kids > .node::before, .kids > .node::after { content: ''; position: absolute; top: 0; right: 50%; width: 50%; height: 20px; border-top: 2px solid var(--line); }
+  .kids > .node::after { right: auto; left: 50%; border-left: 2px solid var(--line); }
+  .kids > .node:first-child::before, .kids > .node:last-child::after { border-top-color: transparent; }
+  .kids > .node:last-child::before { border-right: 2px solid var(--line); border-radius: 0 8px 0 0; }
+  .kids > .node:first-child::after { border-radius: 8px 0 0 0; }
+  .kids > .node:only-child::before, .kids > .node:only-child::after { display: none; }
+  .kids > .node:only-child { padding-top: 0; }
+
+  .bracket {
+    margin: 4px 0 0; padding: 12px 14px; overflow-x: auto; white-space: pre-wrap;
+    background: rgba(0,0,0,.3); border-left: 3px solid var(--sky); border-radius: 0 8px 8px 0;
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.7; color: var(--sky);
+  }
+  .anno { margin: 12px 2px 0; text-align: right; font-family: var(--hand); font-size: 18px; color: var(--dim); transform: rotate(-.6deg); }
+
+  .shake { animation: shake .4s; }
+  @keyframes shake { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
+
+  /* ---------- metrics ---------- */
+  .cap { margin: 16px 0 8px; font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: .22em; text-transform: uppercase; color: var(--dim); }
+  .tally { display: flex; flex-wrap: wrap; gap: 8px; }
+  .t { display: inline-flex; align-items: baseline; gap: 7px; padding: 5px 12px; border-radius: 999px; border: 1.5px solid currentColor; font-family: var(--mono); font-size: 12.5px; font-weight: 600; }
+  .t b { font-size: 13px; } .t i { font-style: normal; font-size: 10.5px; opacity: .6; }
+  .depth-row { display: flex; gap: 14px; align-items: baseline; padding: 7px 0; border-top: 1px dashed rgba(238,243,230,.12); font-family: var(--mono); font-size: 13px; }
+  .depth-row .d { min-width: 78px; font-weight: 700; color: var(--yellow); }
+  .depth-row .ls { color: var(--dim); letter-spacing: .08em; }
+
+  footer {
+    margin-top: 36px; padding-top: 16px; border-top: 1px dashed rgba(238,243,230,.15);
+    display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+    font-family: var(--mono); font-size: 11.5px; color: var(--dim);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<span class="wm" aria-hidden="true">S → NP VP</span>
+<div class="dust" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+
+<div class="wrap">
+
+  <header>
+    <div>
+      <p class="eyebrow">phrase-structure grammar · runs in your browser</p>
+      <h1>CFG <em>Engine</em></h1>
+      <p class="lede">Type a sentence, get a syntax tree. A recursive-descent parser for a tiny English fragment — grammar, lexicon and tree metrics in one self-contained page.</p>
+    </div>
+    <aside class="rules" aria-label="The grammar">
+      <h2>the grammar</h2>
+      <span>S → NP VP</span>
+      <span>NP → Det N <i>|</i> N</span>
+      <span>VP → V</span>
+    </aside>
+  </header>
+
+  <main>
+    <section class="col">
+      <div class="panel panel-input">
+        <label for="sentence">sentence</label>
+        <input id="sentence" type="text" value="The dogs run" placeholder="The dogs run" autocomplete="off" spellcheck="false">
+        <button id="go" type="button">Parse it ▸</button>
+        <p class="note" id="note" aria-live="polite"></p>
+        <div class="samples">
+          <span class="hand">try:</span>
+          <button type="button" class="sample" data-s="John walks">John walks</button>
+          <button type="button" class="sample" data-s="The cats sleep">The cats sleep</button>
+          <button type="button" class="sample" data-s="dogs run">dogs run</button>
+          <button type="button" class="sample" data-s="John eats">John eats</button>
+        </div>
+      </div>
+
+      <div class="panel panel-lex">
+        <h2>lexicon <span class="hint">click a word to add it</span></h2>
+        <div class="lex-row Det">
+          <span class="tag">Det</span>
+          <button type="button" class="lex" data-w="the">the</button>
+          <button type="button" class="lex" data-w="a">a</button>
+        </div>
+        <div class="lex-row N">
+          <span class="tag">N</span>
+          <button type="button" class="lex" data-w="dogs">dogs</button>
+          <button type="button" class="lex" data-w="cats">cats</button>
+          <button type="button" class="lex" data-w="john">John</button>
+        </div>
+        <div class="lex-row V">
+          <span class="tag">V</span>
+          <button type="button" class="lex" data-w="run">run</button>
+          <button type="button" class="lex" data-w="sleep">sleep</button>
+          <button type="button" class="lex" data-w="walks">walks</button>
+          <button type="button" class="lex" data-w="eats">eats</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="col">
+      <div class="panel panel-tree" id="treePanel">
+        <div class="stats">
+          <div class="stat stat-big"><span id="statHeight">–</span><small>tree height</small></div>
+          <div class="stat"><span id="statNodes">–</span><small>nodes</small></div>
+          <div class="stat"><span id="statWords">–</span><small>words</small></div>
+        </div>
+        <div class="treewrap" id="tree" role="img" aria-label="Syntax tree"></div>
+        <pre class="bracket" id="bracket"></pre>
+        <p class="anno" id="anno">hover a node to see its depth ✎</p>
+      </div>
+
+      <div class="panel panel-metrics">
+        <h2>tree metrics</h2>
+        <p class="cap" style="margin-top:0">constituent tally</p>
+        <div class="tally" id="tally"></div>
+        <p class="cap">depth from root S</p>
+        <div id="depths"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>one file · zero dependencies · S → NP VP</span>
+    <span>save as index.html → push → GitHub Pages serves it</span>
+  </footer>
+
+</div>
+
+<noscript><p style="text-align:center;font-family:monospace">the engine needs JavaScript to parse.</p></noscript>
+
+<script>
+'use strict';
+
+/* grammar as data — add a rule here and the parser, tree and metrics all follow */
+const GRAMMAR = {
+  S:  [['NP', 'VP']],
+  NP: [['Det', 'N'], ['N']],
+  VP: [['V']],
+};
+
+const LEXICON = {
+  the: 'Det', a: 'Det',
+  dogs: 'N', cats: 'N', john: 'N',
+  run: 'V', sleep: 'V', walks: 'V', eats: 'V',
+};
+
+const LABEL_ORDER = ['S', 'NP', 'VP', 'Det', 'N', 'V'];
+
+/* ---------- tokenizer: strip punctuation, lowercase, drop empties ---------- */
+const tokenize = s =>
+  s.toLowerCase().replace(/[^\p{L}\s]/gu, '').trim().split(/\s+/).filter(Boolean);
+
+/* ---------- recursive-descent parser with backtracking ---------- */
+function parseSentence(words) {
+  let i = 0;
+  let deepest = { at: -1, message: '' };
+  const fail = msg => { if (i >= deepest.at) deepest = { at: i, message: msg }; throw new Error(msg); };
+  const article = tag => (/^[AEIOU]/.test(tag) ? 'an' : 'a');
+
+  function terminal(tag) {
+    const w = words[i];
+    if (w && LEXICON[w] === tag) return { label: tag, word: words[i++] };
+    fail(`expected ${article(tag)} ${tag} — got “${w ?? 'the end of the sentence'}”`);
+  }
+
+  function expand(rule) {
+    for (const alt of GRAMMAR[rule]) {
+      const mark = i;
+      try {
+        return { label: rule, children: alt.map(s => (s in GRAMMAR ? expand(s) : terminal(s))) };
+      } catch { i = mark; }
+    }
+    fail(`no ${rule} can start with “${words[i] ?? 'the end of the sentence'}”`);
+  }
+
+  let tree;
+  try { tree = expand('S'); } catch { throw new Error(deepest.message); }
+  if (i < words.length) throw new Error(`unexpected “${words[i]}” after a complete sentence`);
+  return tree;
+}
+
+/* ---------- metrics: heights computed, not hardcoded; depth = min depth per label ---------- */
+function measure(tree) {
+  const counts = {}, depth = {};
+  let nodes = 0;
+  function walk(n, d) {
+    nodes++;
+    counts[n.label] = (counts[n.label] ?? 0) + 1;
+    depth[n.label] = Math.min(depth[n.label] ?? Infinity, d);
+    return n.word ? 1 : 1 + Math.max(...n.children.map(c => walk(c, d + 1)));
+  }
+  const height = walk(tree, 0);
+  return { counts, depth, height, nodes };
+}
+
+/* ---------- rendering ---------- */
+function renderTree(n, d, order) {
+  const el = document.createElement('div');
+  el.className = 'node';
+  el.style.setProperty('--i', order.i++);
+
+  const chip = document.createElement('span');
+  chip.className = 'chip cat-' + n.label;
+  chip.textContent = n.label;
+  chip.title = `${n.label} · depth ${d}`;
+  el.appendChild(chip);
+
+  if (n.word) {
+    const w = document.createElement('span');
+    w.className = 'word';
+    w.textContent = n.word;
+    el.appendChild(w);
+  } else {
+    const kids = document.createElement('div');
+    kids.className = 'kids';
+    for (const c of n.children) kids.appendChild(renderTree(c, d + 1, order));
+    el.appendChild(kids);
+  }
+  return el;
+}
+
+const bracket = n => n.word
+  ? `(${n.label} ${n.word})`
+  : `(${n.label} ${n.children.map(bracket).join(' ')})`;
+
+function renderMetrics(m) {
+  tallyEl.replaceChildren();
+  for (const label of LABEL_ORDER) {
+    if (!m.counts[label]) continue;
+    const t = document.createElement('span');
+    t.className = 't cat-' + label;
+    const name = document.createTextNode(label + ' ');
+    const b = document.createElement('b');
+    b.textContent = '×' + m.counts[label];
+    t.append(name, b);
+    tallyEl.appendChild(t);
+  }
+
+  depthsEl.replaceChildren();
+  const byDepth = {};
+  for (const [label, d] of Object.entries(m.depth)) (byDepth[d] ??= []).push(label);
+  for (const d of Object.keys(byDepth).sort((a, b) => a - b)) {
+    const row = document.createElement('div');
+    row.className = 'depth-row';
+    const dl = document.createElement('span');
+    dl.className = 'd';
+    dl.textContent = 'depth ' + d;
+    const ls = document.createElement('span');
+    ls.className = 'ls';
+    ls.textContent = byDepth[d].sort((a, b) => LABEL_ORDER.indexOf(a) - LABEL_ORDER.indexOf(b)).join(' · ');
+    row.append(dl, ls);
+    depthsEl.appendChild(row);
+  }
+}
+
+/* ---------- controller ---------- */
+const $ = id => document.getElementById(id);
+const inputEl = $('sentence'), noteEl = $('note'), treeEl = $('tree'),
+      bracketEl = $('bracket'), tallyEl = $('tally'), depthsEl = $('depths'),
+      panelEl = $('treePanel'), annoEl = $('anno');
+
+function popStat(el, val) {
+  const s = String(val);
+  if (el.textContent !== s) {
+    el.textContent = s;
+    el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
+  }
+}
+
+function setNote(kind, text) {
+  noteEl.className = 'note' + (kind ? ' ' + kind : '');
+  noteEl.textContent = '';
+  if (kind === 'err') {
+    noteEl.append('✗ ');
+    const u = document.createElement('u');
+    u.textContent = text;
+    noteEl.appendChild(u);
+  } else {
+    noteEl.textContent = text;
+  }
+}
+
+function analyze() {
+  const t0 = performance.now();
+  const words = tokenize(inputEl.value);
+
+  if (!words.length) {
+    setNote('hint-state', 'type a sentence first ✎');
+    treeEl.classList.add('stale');
+    return;
+  }
+
+  try {
+    const tree = parseSentence(words);
+    const m = measure(tree);
+    const ms = (performance.now() - t0).toFixed(2);
+
+    setNote('ok', '✓ valid sentence of the fragment');
+    treeEl.classList.remove('stale');
+    treeEl.replaceChildren(renderTree(tree, 0, { i: 0 }));
+    bracketEl.textContent = bracket(tree);
+    annoEl.textContent = `hover a node for its depth · parsed in ${ms} ms`;
+
+    popStat($('statHeight'), m.height);
+    popStat($('statNodes'), m.nodes);
+    popStat($('statWords'), words.length);
+    renderMetrics(m);
+  } catch (err) {
+    setNote('err', err.message);
+    treeEl.classList.add('stale');
+    panelEl.classList.remove('shake'); void panelEl.offsetWidth; panelEl.classList.add('shake');
+  }
+}
+
+inputEl.addEventListener('input', analyze);
+inputEl.addEventListener('keydown', e => { if (e.key === 'Enter') analyze(); });
+$('go').addEventListener('click', analyze);
+
+document.querySelectorAll('.sample').forEach(b =>
+  b.addEventListener('click', () => { inputEl.value = b.dataset.s; analyze(); inputEl.focus(); }));
+
+document.querySelectorAll('.lex').forEach(b =>
+  b.addEventListener('click', () => {
+    inputEl.value = (inputEl.value.trim() + ' ' + b.dataset.w).trim();
+    analyze(); inputEl.focus();
+  }));
+
+analyze();
+</script>
+</body>
+</html>
